@@ -1,0 +1,62 @@
+# Despliegue en el VPS detras del proxy de Coolify (Traefik).
+# Uso: docker compose -f docker-compose.prod.yml up -d --build
+# Requiere .env con DOMAIN, DB_NAME, DB_USER, DB_PASSWORD, DB_ROOT_PASSWORD
+name: mendoshop
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: mendoshop_db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql
+    ports:
+      # Solo accesible desde el propio servidor
+      - "127.0.0.1:3308:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  app:
+    build: .
+    container_name: mendoshop_app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/${DB_NAME}?allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: ${DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - uploads:/root/mendoshop_uploads
+    networks:
+      - default
+      - coolify
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.routers.mendoshop-http.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.mendoshop-http.entrypoints=http
+      - traefik.http.routers.mendoshop-http.middlewares=mendoshop-redirect
+      - traefik.http.middlewares.mendoshop-redirect.redirectscheme.scheme=https
+      - traefik.http.routers.mendoshop-https.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.mendoshop-https.entrypoints=https
+      - traefik.http.routers.mendoshop-https.tls=true
+      - traefik.http.routers.mendoshop-https.tls.certresolver=letsencrypt
+      - traefik.http.services.mendoshop.loadbalancer.server.port=8080
+
+volumes:
+  db_data:
+  uploads:
+
+networks:
+  coolify:
+    external: true
